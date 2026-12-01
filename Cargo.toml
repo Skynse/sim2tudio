@@ -1,0 +1,39 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+edition = "2024"
+license = "MIT OR Apache-2.0"
+rust-version = "1.96"
+
+[workspace.dependencies]
+s2t-scene = { path = "crates/s2t-scene" }
+s2t-render = { path = "crates/s2t-render" }
+s2t-sim = { path = "crates/s2t-sim" }
+s2t-jobs = { path = "crates/s2t-jobs" }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+thiserror = "2"
+uuid = { version = "1", features = ["v4", "serde"] }
+# glam 0.33 is what wgpu-3dgs-viewer uses, so splat transforms need no conversion.
+glam = { version = "0.33", features = ["serde", "mint"] }
+nalgebra = "0.35"
+wgpu = "30"
+bytemuck = { version = "1.25", features = ["derive"] }
+wgpu-3dgs-viewer = "0.8"
+tempfile = "3"
+# Statically linked MuJoCo 3.17.0, downloaded and hash-checked at build time; the Python worker pins
+# mujoco==3.17.0 to match.
+mujoco-rs = { version = "=7.2.0", features = ["download-static-mujoco"] }
+
+# The UI stack is pinned to egui 0.36: it is the newest egui that transform-gizmo-egui supports, and
+# egui-wgpu 0.36, egui_dock 0.21 and wgpu-3dgs-viewer 0.8 all agree on wgpu 30 there.
+eframe = { version = "0.36", default-features = false, features = ["wgpu", "wayland", "x11", "default_fonts"] }
+egui = "0.36"
+egui_dock = "0.21"
+egui-phosphor = "0.14"
+transform-gizmo-egui = "0.11"
+rfd = "0.18"
+png = "0.18"

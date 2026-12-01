@@ -1,0 +1,17 @@
+[package]
+name = "s2t-jobs"
+version = "0.1.0"
+description = "Hands work to the Python worker: render bundles (MJCF plus splat and cameras) and worker runs."
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+s2t-scene.workspace = true
+s2t-sim.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

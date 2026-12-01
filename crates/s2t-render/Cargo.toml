@@ -1,0 +1,15 @@
+[package]
+name = "s2t-render"
+version = "0.1.0"
+description = "Viewport rendering: Gaussian splats and shaded meshes on the GPU, the orbit camera, picking, and wireframes."
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+s2t-scene.workspace = true
+glam.workspace = true
+wgpu.workspace = true
+bytemuck.workspace = true
+wgpu-3dgs-viewer.workspace = true
+thiserror.workspace = true

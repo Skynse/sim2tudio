@@ -1,0 +1,24 @@
+# Move the cube to one side of the robot.
+name = "place_cube"
+instruction = "put the {color} cube on the {target}"
+expert = "pick_place"
+fps = 30
+max_seconds = 16
+
+[object]
+name = "cube"
+x = [0.18, 0.28]
+y = [-0.06, 0.06]
+yaw_deg = [-45, 45]
+colors = { red = [0.85, 0.2, 0.2], blue = [0.2, 0.35, 0.85], green = [0.25, 0.7, 0.3], yellow = [0.9, 0.8, 0.2] }
+
+[targets.left]
+x = [0.18, 0.26]
+y = [0.14, 0.20]
+
+[targets.right]
+x = [0.18, 0.26]
+y = [-0.20, -0.14]
+
+[success]
+kind = "placed"

@@ -1,0 +1,34 @@
+[project]
+name = "sim2tudio-worker"
+version = "0.1.0"
+description = "sim2tudio's Python worker: MuJoCo + gsplat composited rendering (and, later, scripted experts, LeRobot datasets and training)."
+requires-python = "==3.12.*"
+dependencies = [
+    # Pinned to the version mujoco-rs links on the Rust side.
+    "mujoco==3.17.0",
+    "numpy>=2",
+    "pillow>=11",
+    "plyfile>=1.1",
+    # gsplat JIT-compiles its CUDA kernels against this torch on first use (needs nvcc).
+    "torch==2.15.0",
+    "gsplat==1.5.3",
+    "ninja>=1.11",
+    "lerobot[dataset]==0.7.0",
+    "mink==1.4.0",
+]
+
+[project.scripts]
+s2t-worker = "s2t_worker.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/s2t_worker"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

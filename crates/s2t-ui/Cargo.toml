@@ -1,0 +1,27 @@
+[package]
+name = "s2t-ui"
+version = "0.1.0"
+description = "The sim2tudio desktop app: viewport, outliner, inspector, tasks and jobs."
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "sim2tudio"
+path = "src/main.rs"
+
+[dependencies]
+s2t-scene.workspace = true
+eframe.workspace = true
+egui.workspace = true
+egui_dock.workspace = true
+egui-phosphor.workspace = true
+transform-gizmo-egui.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+glam.workspace = true
+s2t-render.workspace = true
+s2t-sim.workspace = true
+s2t-jobs.workspace = true
+rfd.workspace = true
+png.workspace = true

@@ -1,0 +1,10 @@
+/target
+python/.venv
+__pycache__/
+*.pyc
+/out
+.claude/settings.local.json
+MUJOCO_LOG.TXT
+.pytest_cache/
+/datasets
+*.egg-info/
