@@ -107,7 +107,10 @@ impl Physics {
         if !visible {
             return Vec::new();
         }
-        visuals.into_iter().map(|v| MeshInstance { mesh: v.mesh, world: base * v.world, color: v.rgba }).collect()
+        visuals
+            .into_iter()
+            .map(|v| MeshInstance { mesh: v.mesh, world: base * v.world, color: v.rgba, texture: None })
+            .collect()
     }
 
     /// The mesh renderer, created with the robot's meshes on first use.
@@ -116,8 +119,9 @@ impl Physics {
             // Every model's meshes come from the robot's own MJCF, so the rest model's mesh list is the same as
             // the running one's.
             let sim = self.running.as_ref().or(self.rest.as_ref().and_then(|r| r.as_ref().ok()))?;
-            let meshes: Vec<_> = sim.meshes().iter().map(|m| flat_vertices(&m.positions, &m.triangles)).collect();
-            let mut r = MeshRenderer::new(&gpu.device);
+            let meshes: Vec<_> =
+                sim.meshes().iter().map(|m| flat_vertices(&m.positions, &m.triangles, &m.uvs)).collect();
+            let mut r = MeshRenderer::new(&gpu.device, &gpu.queue);
             r.set_meshes(&gpu.device, &meshes);
             self.renderer = Some(r);
         }
@@ -168,7 +172,7 @@ impl Physics {
             Some(renderer) => renderer.render_over(&gpu.device, &gpu.queue, camera, &instances, target, clear),
             // No robot model at all: still clear the tile so it isn't garbage.
             None if clear.is_some() => {
-                let mut r = MeshRenderer::new(&gpu.device);
+                let mut r = MeshRenderer::new(&gpu.device, &gpu.queue);
                 r.render_over(&gpu.device, &gpu.queue, camera, &[], target, clear);
             }
             None => {}

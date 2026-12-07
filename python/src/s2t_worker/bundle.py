@@ -1,11 +1,13 @@
 """The bundle the studio writes for the worker (``s2t-jobs`` on the Rust side): the scene as MJCF, the splat
-and its world transform, the cameras, and optionally a simulation state to render."""
+with its world transform and eraser volumes, the cameras, and optionally a simulation state to render."""
 
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
+
+from .erasers import EraserRef
 
 BUNDLE_VERSION = 1
 
@@ -18,6 +20,10 @@ class SplatRef:
     translation: tuple[float, float, float]
     rotation_xyzw: tuple[float, float, float, float]
     scale: float
+    #: Eraser volumes in the splat's local frame; their Gaussians are left out of renders.
+    erasers: tuple[EraserRef, ...] = field(default=())
+    #: Splat pixels this close (metres, along the normal) to a static collider are taken to be that surface.
+    surface_snap: float = 0.08
 
 
 @dataclass(frozen=True)
@@ -50,6 +56,8 @@ def load(path: str | Path) -> Bundle:
             translation=tuple(splat["translation"]),
             rotation_xyzw=tuple(splat["rotation"]),
             scale=float(splat["scale"]),
+            erasers=tuple(EraserRef.from_json(e) for e in splat.get("erasers", [])),
+            surface_snap=float(splat.get("surface_snap", 0.08)),
         )
         if splat
         else None,

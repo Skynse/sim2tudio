@@ -13,7 +13,7 @@ import torch
 
 #: Below this accumulated opacity a splat pixel isn't treated as a surface for depth testing.
 SURFACE_ALPHA = 0.5
-#: Splat pixels within this distance (metres, along the surface normal) of a fitted static collider are taken
+#: The default (the bundle's ``surface_snap`` sets it per splat): splat pixels within this distance (metres, along the surface normal) of a fitted static collider are taken
 #: to be that surface. Scans put faint fog over plain surfaces like a desk top, and expected depth picks it up
 #: the more obliquely it is seen: on the Ceramic Studio table, viewed from 35 degrees above, it reads 4-8 cm
 #: high (correct when looking straight down), which hides a cube resting there. Real things standing taller

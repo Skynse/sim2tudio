@@ -1,11 +1,12 @@
 //! The app's loaded splats, keyed by file. Reading a big `.ply` takes seconds, so files load on a worker
-//! thread; the GPU upload then happens on the UI thread, where the wgpu device lives.
+//! thread; the GPU upload then happens on the UI thread, where the wgpu device lives. Eraser volumes hide
+//! Gaussians through a mask that is recomputed whenever the volumes change.
 
 use eframe::egui_wgpu::RenderState;
 use eframe::wgpu;
 use glam::{UVec2, Vec3, Vec4};
 use s2t_render::{OrbitCamera, Ray, SplatCloud, SplatRenderer, Target, pick_splat, robust_bounds};
-use s2t_scene::Transform;
+use s2t_scene::{EraserVolume, Transform, hidden_mask, pack_mask};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
@@ -22,6 +23,9 @@ struct Ready {
     /// Robust centre and radius in the splat's local frame.
     bounds: (Vec3, f32),
     texture: Option<egui::TextureId>,
+    /// Which Gaussians the erasers hide, and the volumes that mask was computed for.
+    hidden: Vec<bool>,
+    hidden_for: String,
 }
 
 /// What became of a splat this frame, for the console.
@@ -60,7 +64,14 @@ impl Splats {
         *slot = match result.and_then(|cloud| {
             let renderer = SplatRenderer::new(&gpu.device, &cloud).map_err(|e| e.to_string())?;
             let bounds = robust_bounds(&cloud.points);
-            Ok(Ready { renderer, points: cloud.points, bounds, texture: None })
+            Ok(Ready {
+                renderer,
+                points: cloud.points,
+                bounds,
+                texture: None,
+                hidden: Vec::new(),
+                hidden_for: String::new(),
+            })
         }) {
             Ok(ready) => {
                 events.push(Event::Loaded { path: path.to_path_buf(), count: ready.points.len() });
@@ -72,6 +83,30 @@ impl Splats {
             }
         };
         false
+    }
+
+    /// Hides the Gaussians that `volumes` erase, recomputing the mask only when the volumes changed.
+    pub fn apply_erasers(&mut self, gpu: &RenderState, path: &Path, volumes: &[EraserVolume]) {
+        let Some(Slot::Ready(ready)) = self.slots.get_mut(path) else { return };
+        let key = format!("{volumes:?}");
+        if key == ready.hidden_for {
+            return;
+        }
+        ready.hidden = if volumes.is_empty() {
+            vec![false; ready.points.len()]
+        } else {
+            hidden_mask(ready.points.iter().map(|p| p.truncate()), volumes)
+        };
+        ready.renderer.set_hidden(&gpu.queue, &pack_mask(&ready.hidden));
+        ready.hidden_for = key;
+    }
+
+    /// How many of a loaded splat's Gaussians the erasers hide.
+    pub fn hidden_count(&self, path: &Path) -> Option<usize> {
+        match self.slots.get(path) {
+            Some(Slot::Ready(r)) => Some(r.hidden.iter().filter(|h| **h).count()),
+            _ => None,
+        }
     }
 
     /// Renders a loaded splat at `size` pixels and returns the texture to show, or `None` if it isn't ready.
@@ -120,7 +155,7 @@ impl Splats {
     /// The point on a loaded splat under `ray`, within a cone of `cone` radians.
     pub fn pick(&self, path: &Path, transform: &Transform, ray: &Ray, cone: f32) -> Option<Vec3> {
         match self.slots.get(path) {
-            Some(Slot::Ready(ready)) => pick_splat(&ready.points, transform.matrix(), ray, cone),
+            Some(Slot::Ready(ready)) => pick_splat(&ready.points, &ready.hidden, transform.matrix(), ray, cone),
             _ => None,
         }
     }
@@ -137,6 +172,14 @@ impl Splats {
     pub fn world_bounds(&self, path: &Path, transform: &Transform) -> Option<(Vec3, f32)> {
         match self.slots.get(path) {
             Some(Slot::Ready(r)) => Some((transform.apply(r.bounds.0), r.bounds.1 * transform.scale.max_element())),
+            _ => None,
+        }
+    }
+
+    /// A loaded splat's Gaussian centres (opacity in `w`) and which of them the erasers hide.
+    pub fn points(&self, path: &Path) -> Option<(&[Vec4], &[bool])> {
+        match self.slots.get(path) {
+            Some(Slot::Ready(r)) => Some((&r.points, &r.hidden)),
             _ => None,
         }
     }

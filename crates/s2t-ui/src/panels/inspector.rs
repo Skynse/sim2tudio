@@ -5,7 +5,7 @@ use crate::app::App;
 use crate::commands::actions;
 use crate::ui::theme::Tokens;
 use glam::{EulerRot, Quat, Vec3};
-use s2t_scene::{Coalesce, Entity, EntityKind, MeshCollision, Motion, Mount, Shape, solve_scale};
+use s2t_scene::{Coalesce, Entity, EntityKind, EraseMode, MeshCollision, Motion, Mount, Shape, solve_scale};
 
 /// Draws the inspector.
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
@@ -29,7 +29,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
     ui.add_space(8.0);
 
-    if !matches!(e.kind, EntityKind::Ruler(_)) {
+    // Rulers and erasers live in their splat's frame; they're placed by clicking and with the gizmo.
+    if !matches!(e.kind, EntityKind::Ruler(_) | EntityKind::Eraser(_)) {
         super::heading(ui, "Transform");
         transform_ui(ui, &mut e);
         ui.add_space(8.0);
@@ -61,6 +62,38 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             row(ui, "Friction", |ui| ui.add(egui::DragValue::new(&mut c.friction).speed(0.01).range(0.0..=3.0)));
             row(ui, "Colour", |ui| ui.color_edit_button_rgba_unmultiplied(&mut c.rgba));
         }
+        EntityKind::Eraser(r) => {
+            super::heading(ui, "Splat eraser");
+            let splat = app.editor.scene().get(r.target).cloned();
+            match &splat {
+                Some(s) => ui.label(egui::RichText::new(format!("On “{}”", s.name)).small().color(t.text_dim)),
+                None => ui.label(egui::RichText::new("Its splat is gone.").small().color(t.danger)),
+            };
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut r.mode, EraseMode::Erase, EraseMode::Erase.label());
+                ui.selectable_value(&mut r.mode, EraseMode::Keep, EraseMode::Keep.label());
+            });
+            if let Some(s) = &splat {
+                let before = r.shape_in_metres(&s.transform);
+                let mut shape = before;
+                shape_ui(ui, &mut shape);
+                if shape != before {
+                    r.set_shape_in_metres(shape, &s.transform);
+                }
+                if let EntityKind::Splat(file) = &s.kind
+                    && let (Some(hidden), Some(total)) =
+                        (app.splats.hidden_count(&file.path), app.splats.count(&file.path))
+                {
+                    let text = format!("All erasers on this splat hide {hidden} of {total} Gaussians");
+                    ui.label(egui::RichText::new(text).small().color(t.text_dim));
+                }
+            }
+            ui.label(
+                egui::RichText::new("Move, rotate and scale it with W, E and R. The worker leaves hidden Gaussians out of dataset renders too.")
+                    .small()
+                    .color(t.text_faint),
+            );
+        }
         EntityKind::Camera(cam) => {
             super::heading(ui, "Camera");
             row(ui, "Field of view", |ui| {
@@ -85,6 +118,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 (_, Some(e)) => ui.label(egui::RichText::new(e).small().color(t.danger)),
                 _ => ui.label(egui::RichText::new("Loading…").small().color(t.text_dim)),
             };
+            let mut snap_mm = splat.surface_snap_m * 1000.0;
+            row(ui, "Surface snap", |ui| ui.add(egui::DragValue::new(&mut snap_mm).speed(0.5).range(0.0..=200.0).suffix(" mm")))
+                .on_hover_text("Dataset renders treat splat pixels this close to a static collider as that surface. Raise it for foggy scans of plain desks; keep it small so real clutter still hides simulated objects.");
+            splat.surface_snap_m = snap_mm / 1000.0;
             ui.add_space(6.0);
             super::heading(ui, "Metric scale");
             let id = e.id;
@@ -183,7 +220,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         });
     }
     if let Some(target) = rescale {
-        actions::apply_ruler_scale(app, target);
+        let _ = actions::apply_ruler_scale(app, target);
     }
 }
 

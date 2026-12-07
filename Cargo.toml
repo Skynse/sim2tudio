@@ -12,6 +12,8 @@ s2t-scene = { path = "crates/s2t-scene" }
 s2t-render = { path = "crates/s2t-render" }
 s2t-sim = { path = "crates/s2t-sim" }
 s2t-jobs = { path = "crates/s2t-jobs" }
+s2t-api = { path = "crates/s2t-api" }
+s2t-mcp = { path = "crates/s2t-mcp" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
@@ -22,7 +24,7 @@ glam = { version = "0.33", features = ["serde", "mint"] }
 nalgebra = "0.35"
 wgpu = "30"
 bytemuck = { version = "1.25", features = ["derive"] }
-wgpu-3dgs-viewer = "0.8"
+wgpu-3dgs-viewer = { version = "0.8", features = ["viewer-selection"] }
 tempfile = "3"
 # Statically linked MuJoCo 3.17.0, downloaded and hash-checked at build time; the Python worker pins
 # mujoco==3.17.0 to match.
@@ -33,7 +35,21 @@ mujoco-rs = { version = "=7.2.0", features = ["download-static-mujoco"] }
 eframe = { version = "0.36", default-features = false, features = ["wgpu", "wayland", "x11", "default_fonts"] }
 egui = "0.36"
 egui_dock = "0.21"
+egui_plot = "=0.37.0"
 egui-phosphor = "0.14"
 transform-gizmo-egui = "0.11"
 rfd = "0.18"
+open = "5"
 png = "0.18"
+
+# The MCP server, at the versions fig uses.
+rmcp = { version = "3.11", default-features = false, features = ["server", "client", "macros", "schemars", "transport-async-rw", "transport-io", "transport-streamable-http-server", "transport-streamable-http-client-reqwest"] }
+schemars = "1"
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "net", "io-std", "io-util", "time", "macros"] }
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio", "server-auto", "service"] }
+http-body-util = "0.1"
+bytes = "1"
+tower-service = "0.3"
+reqwest = { version = "0.13", default-features = false }
+base64 = "0.22"

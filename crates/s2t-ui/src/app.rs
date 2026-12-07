@@ -81,13 +81,28 @@ pub struct App {
     pub tiles: crate::tiles::Tiles,
     pub policy: crate::policy::Policy,
     pub jobs: crate::jobs::Jobs,
+    /// A generate run's episodes, drawn side by side while they're screened.
+    pub live: crate::live::LiveView,
+    pub recorder: crate::recorder::Recorder,
+    /// Teleoperating the simulation (see `crate::teleop`).
+    pub teleop: crate::teleop::Teleop,
+    /// Calls from extensions waiting for the UI thread; see [`crate::api`].
+    requests: Option<std::sync::mpsc::Receiver<crate::api::Request>>,
+    /// Extensions waiting for the next window screenshot.
+    pub screenshots: Vec<std::sync::mpsc::Sender<std::sync::Arc<egui::ColorImage>>>,
+    /// What each extension last said about itself, for the status bar.
+    extensions: crate::api::Statuses,
     dock: Option<DockState<Tab>>,
     title: String,
 }
 
 impl App {
-    /// Opens the studio, with `path` loaded if given.
-    pub fn new(cc: &eframe::CreationContext<'_>, path: Option<PathBuf>) -> Self {
+    /// Opens the studio, with `path` loaded if given, and starts `extensions` with the control API.
+    pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        path: Option<PathBuf>,
+        extensions: Vec<Box<dyn s2t_api::Extension>>,
+    ) -> Self {
         theme::install_fonts(&cc.egui_ctx);
         let theme = ThemeKind::Dark;
         theme::apply(&cc.egui_ctx, theme);
@@ -110,11 +125,24 @@ impl App {
             tiles: Default::default(),
             policy: Default::default(),
             jobs: Default::default(),
+            live: Default::default(),
+            recorder: Default::default(),
+            teleop: Default::default(),
+            requests: None,
+            screenshots: Vec::new(),
+            extensions: Default::default(),
             dock: Some(default_layout()),
             title: String::new(),
         };
         if let Some(path) = path {
-            actions::open_path(&mut app, path);
+            let _ = actions::open_path(&mut app, path);
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.requests = Some(rx);
+        let api: std::sync::Arc<dyn s2t_api::StudioApi> =
+            std::sync::Arc::new(crate::api::UiApi::new(tx, cc.egui_ctx.clone(), app.extensions.clone()));
+        for extension in extensions {
+            extension.start(api.clone());
         }
         app
     }
@@ -126,6 +154,32 @@ impl App {
         self.log.push((severity, msg));
     }
 
+    /// Runs the calls extensions queued since the last frame, and hands out a screenshot they asked for.
+    fn serve_extensions(&mut self, ctx: &egui::Context) {
+        if let Some(rx) = self.requests.take() {
+            for request in rx.try_iter() {
+                request(self, ctx);
+            }
+            self.requests = Some(rx);
+        }
+        if !self.screenshots.is_empty() {
+            let image = ctx.input(|i| {
+                i.events.iter().find_map(|e| match e {
+                    egui::Event::Screenshot { image, .. } => Some(image.clone()),
+                    _ => None,
+                })
+            });
+            match image {
+                Some(image) => {
+                    for tx in self.screenshots.drain(..) {
+                        let _ = tx.send(image.clone());
+                    }
+                }
+                None => ctx.request_repaint(),
+            }
+        }
+    }
+
     /// The window title: scene name, unsaved marker and app name.
     fn window_title(&self) -> String {
         let name = self.path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned());
@@ -135,7 +189,7 @@ impl App {
 
     fn menu_bar(&mut self, ui: &mut egui::Ui) {
         egui::MenuBar::new().ui(ui, |ui| {
-            let menus: [(&str, &[Command]); 6] = [
+            let menus: [(&str, &[Command]); 7] = [
                 ("File", &[Command::NewScene, Command::Open, Command::Save, Command::SaveAs]),
                 ("Edit", &[Command::Undo, Command::Redo, Command::Duplicate, Command::Delete]),
                 (
@@ -148,6 +202,11 @@ impl App {
                         Command::AddCylinder,
                         Command::AddPlane,
                         Command::AddCamera,
+                        Command::AddEraserBox,
+                        Command::AddEraserSphere,
+                        Command::AddEraserCylinder,
+                        Command::AddEraserPlane,
+                        Command::AddKeepBox,
                     ],
                 ),
                 (
@@ -175,6 +234,7 @@ impl App {
                         Command::ViewBottom,
                         Command::ViewFlip,
                         Command::ToggleCameraTiles,
+                        Command::ToggleLiveEpisodes,
                         Command::ToggleTheme,
                     ],
                 ),
@@ -186,9 +246,14 @@ impl App {
                         Command::SimStop,
                         Command::RenderPolicyView,
                         Command::GenerateDemos,
+                        Command::TrainPolicy,
+                        Command::EvaluatePolicy,
                         Command::CancelJob,
+                        Command::ShowResultsFrom,
+                        Command::RefreshResults,
                     ],
                 ),
+                ("Record", &[Command::RecordConnect, Command::RecordNext, Command::RecordDiscard]),
             ];
             for (title, commands) in menus {
                 ui.menu_button(title, |ui| {
@@ -230,6 +295,7 @@ impl App {
                     Command::AddCylinder,
                     Command::AddPlane,
                     Command::AddCamera,
+                    Command::AddEraserBox,
                 ],
                 &[Command::FrameSelected],
                 &[Command::SimPlay, Command::SimReset, Command::SimStop, Command::RenderPolicyView],
@@ -290,6 +356,18 @@ impl App {
                 ui.label(egui::RichText::new(format!("·  last edit: {label}")).color(t.text_faint));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let statuses = self.extensions.lock().map(|s| s.clone()).unwrap_or_default();
+                for status in statuses {
+                    let color = match status.light {
+                        s2t_api::Light::Ready => t.success,
+                        s2t_api::Light::Busy => t.accent,
+                        s2t_api::Light::Failed => t.danger,
+                    };
+                    ui.label(egui::RichText::new(&status.label).color(t.text_dim)).on_hover_text(&status.detail);
+                    let (rect, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
+                    ui.painter().circle_filled(rect.center(), 4.0, color);
+                    ui.separator();
+                }
                 if let Some((severity, msg)) = self.log.last() {
                     let color = match severity {
                         Severity::Info => t.text_dim,
@@ -309,7 +387,7 @@ fn default_layout() -> DockState<Tab> {
     let tree = dock.main_surface_mut();
     let [view, _] = tree.split_left(NodeIndex::root(), 0.18, vec![Tab::Outliner]);
     let [view, _] = tree.split_right(view, 0.76, vec![Tab::Inspector]);
-    tree.split_below(view, 0.74, vec![Tab::Console, Tab::Policy, Tab::Tasks, Tab::Jobs]);
+    tree.split_below(view, 0.74, vec![Tab::Console, Tab::Policy, Tab::Tasks, Tab::Jobs, Tab::Record]);
     dock
 }
 
@@ -318,6 +396,7 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         let t = Tokens::get(&ctx);
         crate::capture::Capture::update(self, &ctx);
+        self.serve_extensions(&ctx);
         match self.policy.poll(&ctx) {
             Some(Ok(line)) => self.log(Severity::Info, line),
             Some(Err(e)) => self.log(Severity::Error, format!("Policy view failed: {e}")),
@@ -326,10 +405,31 @@ impl eframe::App for App {
         for (severity, line) in self.jobs.poll(&ctx) {
             self.log(severity, line);
         }
+        for update in self.jobs.take_live() {
+            match update {
+                crate::jobs::LiveUpdate::Event(event) => {
+                    if let Some(error) = self.live.apply(event) {
+                        self.log(Severity::Warn, error);
+                    }
+                }
+                crate::jobs::LiveUpdate::Ended => self.live.finish(),
+            }
+        }
+        if self.live.active() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(50));
+        }
+        self.jobs.sync_results(self.path.as_deref());
+        for (severity, line) in self.recorder.poll(&ctx) {
+            self.log(severity, line);
+        }
+        for (severity, line) in self.teleop.poll(&ctx) {
+            self.log(severity, line);
+        }
+        crate::panels::record::prompt(self, &ctx);
 
         // Shortcuts, unless a text field has the keyboard.
         if !ctx.egui_wants_keyboard_input() {
-            for (command, shortcut) in crate::commands::by_shortcut() {
+            for (command, shortcut) in crate::commands::by_shortcut(self.teleop.driving()) {
                 if ctx.input_mut(|i| i.consume_shortcut(&shortcut)) && actions::enabled(self, command) {
                     actions::run(self, &ctx, command, "key");
                 }

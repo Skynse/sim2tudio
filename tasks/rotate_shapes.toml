@@ -1,0 +1,33 @@
+# A turning skill: every episode a new random object (a box, or a cylinder lying on its side) is picked up,
+# turned so its long side points a new way, and set back down where it lay. Policies see the object's
+# description and the direction it should end up in, not camera images, so the skill applies to real objects
+# a detector can describe (a battery, a marker).
+name = "rotate_shapes"
+instruction = "turn the object to {angle} degrees"
+expert = "reorient"
+fps = 30
+max_seconds = 14
+
+[object]
+name = "cube"
+x = [0.16, 0.26]
+y = [-0.06, 0.16]
+yaw_deg = [-90, 90]
+
+[rotate]
+yaw_deg = [-90, 90]
+min_turn_deg = 30
+tolerance_deg = 10
+
+[shapes]
+kinds = ["box", "lying_cylinder"]
+length = [0.04, 0.10]
+width = [0.015, 0.035]
+height = [0.015, 0.03]   # flat-ish: tall narrow boxes tip when set down
+mass_kg = [0.01, 0.10]
+friction = [0.6, 1.2]
+max_grip = 0.06
+min_aspect = 1.6
+
+[success]
+kind = "reoriented"

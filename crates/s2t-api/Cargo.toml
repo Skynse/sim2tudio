@@ -1,0 +1,14 @@
+[package]
+name = "s2t-api"
+version = "0.1.0"
+description = "sim2tudio's control API: what a running studio lets other code read and do, with no transport attached."
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+s2t-scene.workspace = true
+s2t-jobs.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+glam.workspace = true

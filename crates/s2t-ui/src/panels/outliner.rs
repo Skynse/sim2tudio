@@ -19,6 +19,7 @@ fn glyph(kind: &EntityKind) -> &'static str {
         EntityKind::Robot(_) => icon::ROBOT,
         EntityKind::Camera(_) => icon::VIDEO_CAMERA,
         EntityKind::Ruler(_) => icon::RULER,
+        EntityKind::Eraser(_) => icon::ERASER,
     }
 }
 
@@ -74,6 +75,7 @@ pub fn kind_tint(kind: &EntityKind, t: &Tokens) -> egui::Color32 {
         EntityKind::Collider(_) => t.collider_static,
         EntityKind::Camera(_) => t.camera,
         EntityKind::Ruler(_) => t.ruler,
+        EntityKind::Eraser(_) => t.eraser,
         _ => t.text_dim,
     }
 }

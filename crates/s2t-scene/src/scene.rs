@@ -103,10 +103,14 @@ impl Scene {
         id
     }
 
-    /// Removes an entity and any rulers that measure it. Returns whether it existed.
+    /// Removes an entity and any rulers or erasers attached to it. Returns whether it existed.
     pub fn remove(&mut self, id: EntityId) -> bool {
         let before = self.entities.len();
-        self.entities.retain(|e| e.id != id && !matches!(&e.kind, EntityKind::Ruler(r) if r.target == id));
+        self.entities.retain(|e| {
+            e.id != id
+                && !matches!(&e.kind, EntityKind::Ruler(r) if r.target == id)
+                && !matches!(&e.kind, EntityKind::Eraser(r) if r.target == id)
+        });
         self.entities.len() != before
     }
 
@@ -126,16 +130,27 @@ impl Scene {
         })
     }
 
+    /// The eraser volumes on splat `target`, ready for [`crate::hidden_mask`].
+    pub fn eraser_volumes(&self, target: EntityId) -> Vec<crate::EraserVolume> {
+        self.entities
+            .iter()
+            .filter_map(|e| match &e.kind {
+                EntityKind::Eraser(r) if r.target == target => Some(crate::EraserVolume::new(r, &e.transform)),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// Moves the world so that `new_origin` (a pose in the current world) becomes the origin: every entity
     /// placed in the world is moved rigidly, so they all keep their places relative to each other. Robots
-    /// end up exactly at the origin; link-mounted cameras and rulers ride along with what they're attached
-    /// to.
+    /// end up exactly at the origin; link-mounted cameras, rulers and erasers ride along with what they're
+    /// attached to.
     pub fn reanchor(&mut self, new_origin: &Transform) {
         let to_new = Transform { scale: Vec3::ONE, ..*new_origin }.matrix().inverse();
         for e in &mut self.entities {
             let world_placed = match &e.kind {
                 EntityKind::Camera(c) => matches!(c.mount, Mount::World),
-                EntityKind::Ruler(_) => false,
+                EntityKind::Ruler(_) | EntityKind::Eraser(_) => false,
                 _ => true,
             };
             if world_placed {
@@ -199,14 +214,28 @@ mod tests {
     #[test]
     fn removing_a_target_removes_its_rulers() {
         let mut scene = Scene::empty("t");
-        let splat = scene.add(Entity::new(
-            "Desk splat",
-            Transform::IDENTITY,
-            EntityKind::Splat(crate::Splat { path: "desk.ply".into() }),
-        ));
+        let splat =
+            scene.add(Entity::new("Desk splat", Transform::IDENTITY, EntityKind::Splat(crate::Splat::new("desk.ply"))));
         let ruler = Ruler { target: splat, a: Vec3::ZERO, b: Vec3::X, real_length_m: Some(1.0) };
         scene.add(Entity::new("Ruler", Transform::IDENTITY, EntityKind::Ruler(ruler)));
         assert_eq!(scene.rulers_for(splat).count(), 1);
+        assert!(scene.remove(splat));
+        assert!(scene.entities.is_empty());
+    }
+
+    #[test]
+    fn erasers_ride_with_their_splat_and_go_with_it() {
+        let mut scene = Scene::empty("t");
+        let splat =
+            scene.add(Entity::new("Desk splat", Transform::IDENTITY, EntityKind::Splat(crate::Splat::new("d.ply"))));
+        let eraser =
+            crate::Eraser { target: splat, shape: Shape::Sphere { radius: 0.1 }, mode: crate::EraseMode::Erase };
+        let pose = Transform::from_translation(Vec3::X);
+        scene.add(Entity::new("Eraser", pose, EntityKind::Eraser(eraser)));
+        // Re-anchoring moves the splat, not the eraser's pose within it.
+        scene.reanchor(&Transform::from_translation(Vec3::new(0.3, 0.0, 0.0)));
+        assert_eq!(scene.by_name("Eraser").unwrap().transform, pose);
+        assert_eq!(scene.eraser_volumes(splat).len(), 1);
         assert!(scene.remove(splat));
         assert!(scene.entities.is_empty());
     }

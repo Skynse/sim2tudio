@@ -1,21 +1,38 @@
 //! sim2tudio: a small studio for sim-to-real robot learning. Import a splat of your desk, give it real-world
-//! scale, add collision objects and cameras, and (in later milestones) generate demos and train VLAs.
+//! scale, add collision objects and cameras, generate demos and train VLAs. Agents drive the open window over
+//! MCP (`sim2tudio mcp` is the stdio bridge to it).
 
+mod api;
 mod app;
 mod capture;
 mod commands;
 mod jobs;
+mod live;
 mod panels;
 mod physics;
 mod policy;
+mod recorder;
 mod splats;
+mod teleop;
 mod tiles;
 mod ui;
+
+/// What plugs into the studio: the MCP server, for now.
+fn extensions() -> Vec<Box<dyn s2t_api::Extension>> {
+    vec![Box::new(s2t_mcp::Mcp)]
+}
 
 fn main() -> eframe::Result {
     let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     if args.first().is_some_and(|a| a == "export") {
         std::process::exit(export(&args[1..]));
+    }
+    // `sim2tudio mcp` and other extension commands run without a window.
+    let text: Vec<String> = args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
+    for extension in extensions() {
+        if let Some(code) = extension.run_cli(&text) {
+            std::process::exit(code);
+        }
     }
     let path = args.first().map(std::path::PathBuf::from);
     let options = eframe::NativeOptions {
@@ -28,7 +45,7 @@ fn main() -> eframe::Result {
         wgpu_options: wgpu_options(),
         ..Default::default()
     };
-    eframe::run_native("sim2tudio", options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, path)))))
+    eframe::run_native("sim2tudio", options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, path, extensions())))))
 }
 
 /// `sim2tudio export <scene.s2t.json> <dir>`: writes the worker's render bundle (the scene as MJCF, the

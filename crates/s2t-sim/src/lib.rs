@@ -6,8 +6,10 @@
 
 mod assets;
 mod build;
+mod live;
 mod sim;
 
 pub use assets::{AssetError, assets_dir, robot_xml};
 pub use build::{BuildError, Built, GeomSource, HIDDEN_GROUP, build, build_robot, export_xml};
+pub use live::{LiveGeom, LiveGrid, LiveInstance, LiveShape, SURFACE, SlotState, TextureData, read_mesh, read_texture};
 pub use sim::{GeomPose, MeshData, Sim, Visual};

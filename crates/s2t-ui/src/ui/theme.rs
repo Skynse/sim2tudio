@@ -68,6 +68,7 @@ pub struct Tokens {
     pub collider_dynamic: Color32,
     pub camera: Color32,
     pub ruler: Color32,
+    pub eraser: Color32,
     // Shape.
     pub radius_sm: f32,
     pub radius: f32,
@@ -124,6 +125,7 @@ const DARK: Tokens = Tokens {
     collider_dynamic: hex("#f2a14c"),
     camera: hex("#c49bff"),
     ruler: hex("#e9b44c"),
+    eraser: hex("#ff6fa3"),
     radius_sm: 5.0,
     radius: 7.0,
     radius_lg: 10.0,
@@ -160,6 +162,7 @@ const LIGHT: Tokens = Tokens {
     collider_dynamic: hex("#d9771c"),
     camera: hex("#8a55e0"),
     ruler: hex("#c98a12"),
+    eraser: hex("#d2386f"),
     radius_sm: 5.0,
     radius: 7.0,
     radius_lg: 10.0,

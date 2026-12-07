@@ -10,3 +10,6 @@ s2t-scene.workspace = true
 glam.workspace = true
 thiserror.workspace = true
 mujoco-rs.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

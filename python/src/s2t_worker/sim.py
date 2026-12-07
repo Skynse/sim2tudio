@@ -28,10 +28,25 @@ class SimFrame:
     hit: np.ndarray  # (H, W) bool, where a geom was drawn
 
 
+#: Where cameras start and stop seeing, metres. The wrist camera sits a few centimetres from the jaws.
+NEAR_M = 0.002
+FAR_M = 30.0
+
+
+def fix_clipping(model: mujoco.MjModel) -> None:
+    """Sets the clipping planes in metres. MuJoCo gives them as shares of the scene's extent, and a desk scene's
+    room-sized colliders make that 20 m, putting the near plane 20 cm from every lens: the wrist camera then
+    never draws the jaws or the object between them."""
+    extent = max(float(model.stat.extent), 1e-6)
+    model.vis.map.znear = NEAR_M / extent
+    model.vis.map.zfar = FAR_M / extent
+
+
 class Sim:
     """A compiled scene in some state, ready to render from its cameras."""
 
     def __init__(self, mjcf: str | Path, qpos=None, *, xml: str | None = None):
+        self._renderers: dict[tuple[int, int], mujoco.Renderer] = {}
         self.model = mujoco.MjModel.from_xml_string(xml) if xml is not None else mujoco.MjModel.from_xml_path(str(mjcf))
         self.data = mujoco.MjData(self.model)
         if qpos is not None:
@@ -39,7 +54,18 @@ class Sim:
                 raise ValueError(f"qpos has {len(qpos)} values; the model has {self.model.nq}")
             self.data.qpos[:] = qpos
         mujoco.mj_forward(self.model, self.data)
-        self._renderers: dict[tuple[int, int], mujoco.Renderer] = {}
+
+    @property
+    def model(self) -> mujoco.MjModel:
+        return self._model
+
+    @model.setter
+    def model(self, model: mujoco.MjModel) -> None:
+        # A renderer draws the model it was made with, so a new model (scene tasks compile one every episode)
+        # needs new renderers.
+        self.close()
+        fix_clipping(model)
+        self._model = model
 
     def camera_id(self, name: str) -> int:
         cid = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_CAMERA, name)

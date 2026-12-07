@@ -1,0 +1,40 @@
+# The turning skill seen by camera: the same random objects and turns as rotate_shapes, rendered through the
+# scene's cameras over the splat, for vision policies (SmolVLA, pi0.5) that find the object themselves. Each
+# episode moves and turns the cameras a little, so the policy doesn't depend on exactly where the real ones are.
+name = "rotate_shapes_vision"
+instruction = "turn the object to {angle} degrees"
+expert = "reorient"
+observation = "images"
+fps = 30
+max_seconds = 14
+
+[object]
+name = "cube"
+x = [0.16, 0.26]
+y = [-0.06, 0.16]
+yaw_deg = [-90, 90]
+
+[rotate]
+yaw_deg = [-90, 90]
+min_turn_deg = 30
+tolerance_deg = 10
+
+[shapes]
+kinds = ["box", "lying_cylinder"]
+length = [0.04, 0.10]
+width = [0.015, 0.035]
+height = [0.015, 0.03]   # flat-ish: tall narrow boxes tip when set down
+mass_kg = [0.01, 0.10]
+friction = [0.6, 1.2]
+max_grip = 0.06
+min_aspect = 1.6
+
+[success]
+kind = "reoriented"
+
+[cameras]
+jitter_m = 0.01
+jitter_deg = 2.0
+
+[robot]
+rgb = [0.92, 0.92, 0.9]   # the real arm is printed in white

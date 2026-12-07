@@ -1,6 +1,7 @@
 """The splat half of a policy view: the real desk rendered with gsplat (CUDA) from a scene camera, with
 expected depth and accumulated opacity for compositing. The splat is rendered in its own frame (see
-``cameras.view_in_splat_frame``), so its Gaussians are used exactly as captured."""
+``cameras.view_in_splat_frame``), so its Gaussians are used exactly as captured, minus any the scene's eraser
+volumes hide."""
 
 from __future__ import annotations
 
@@ -14,6 +15,7 @@ from plyfile import PlyData
 
 from .bundle import SplatRef
 from .cameras import view_in_splat_frame
+from .erasers import hidden_mask
 
 
 @dataclass
@@ -78,6 +80,10 @@ class SplatRenderer:
         self.ref = ref
         self.device = device
         g = gaussians if gaussians is not None else load_ply(ref.path)
+        if ref.erasers:
+            keep = ~hidden_mask(g["means"], list(ref.erasers))
+            g = {k: v[keep] for k, v in g.items()}
+        self.count = len(g["means"])
         t = lambda a: torch.as_tensor(a, dtype=torch.float32, device=device)  # noqa: E731
         self.means = t(g["means"])
         quats = t(g["quats"])

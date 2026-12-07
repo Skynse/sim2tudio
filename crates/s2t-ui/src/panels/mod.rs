@@ -2,9 +2,10 @@
 
 mod inspector;
 mod jobs;
-mod outliner;
+pub(crate) mod outliner;
 mod policy;
-mod viewport;
+pub(crate) mod record;
+pub(crate) mod viewport;
 
 use crate::app::{App, Severity};
 use crate::ui::theme::Tokens;
@@ -20,6 +21,7 @@ pub enum Tab {
     Tasks,
     Jobs,
     Policy,
+    Record,
 }
 
 /// Draws each tab against the app state.
@@ -41,6 +43,7 @@ impl egui_dock::TabViewer for Viewer<'_> {
             Tab::Tasks => (icon::STAIRS, "Tasks"),
             Tab::Jobs => (icon::SPEEDOMETER, "Jobs"),
             Tab::Policy => (icon::APERTURE, "Policy View"),
+            Tab::Record => (icon::RECORD, "Record"),
         };
         crate::ui::theme::icon_label(glyph, name, 12.5, self.tokens.text).into()
     }
@@ -62,6 +65,7 @@ impl egui_dock::TabViewer for Viewer<'_> {
             }),
             Tab::Policy => padded(ui, |ui| policy::show(self.app, ui)),
             Tab::Jobs => padded(ui, |ui| jobs::show(self.app, ui)),
+            Tab::Record => padded(ui, |ui| record::show(self.app, ui)),
         }
     }
 

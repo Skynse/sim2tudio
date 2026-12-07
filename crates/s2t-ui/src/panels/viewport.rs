@@ -9,13 +9,13 @@ use crate::ui::theme::Tokens;
 use egui::{Color32, Pos2, Sense, Stroke};
 use glam::{Mat4, Vec2, Vec3};
 use s2t_render::{OrbitCamera, View, entity_lines, point_at, ray_hit_shape, screen_distance};
-use s2t_scene::{Coalesce, Entity, EntityKind, Mount};
+use s2t_scene::{Coalesce, Entity, EntityKind, Eraser, Mount};
 use transform_gizmo_egui::config::GizmoModeKind;
 use transform_gizmo_egui::{GizmoConfig, GizmoExt, GizmoMode, GizmoOrientation, GizmoResult};
 
 /// The world matrix an entity is drawn with. Link-mounted cameras sit on the robot's base until the
 /// simulator can report link poses.
-fn world_matrix(physics: &Physics, scene: &s2t_scene::Scene, e: &Entity) -> Mat4 {
+pub fn world_matrix(physics: &Physics, scene: &s2t_scene::Scene, e: &Entity) -> Mat4 {
     match &e.kind {
         EntityKind::Camera(c) if let Mount::Link { body } = &c.mount => {
             // Where the link really is: from the running simulation, or the robot model at rest.
@@ -29,6 +29,10 @@ fn world_matrix(physics: &Physics, scene: &s2t_scene::Scene, e: &Entity) -> Mat4
             .collider_pose(e.id)
             .unwrap_or_else(|| Mat4::from_rotation_translation(e.transform.rotation, e.transform.translation)),
         EntityKind::Ruler(r) => scene.get(r.target).map(|t| t.transform.matrix()).unwrap_or(Mat4::IDENTITY),
+        EntityKind::Eraser(r) => match scene.get(r.target) {
+            Some(splat) => Eraser::world_matrix(&splat.transform, &e.transform),
+            None => e.transform.matrix(),
+        },
         _ => e.transform.matrix(),
     }
 }
@@ -54,16 +58,24 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         app.physics.tick(ui.input(|i| i.stable_dt) as f64);
         ui.ctx().request_repaint();
     }
-    if !draw_splat(app, ui.ctx(), rect, &painter, &t) {
+    // A generate run's episodes are their own view, like cloned environments on a floor: the splat, the scene's
+    // entities and its camera tiles would only float among them.
+    let live = app.live.active();
+    if live {
         draw_grid(&painter, &app.camera, rect, &t);
+        draw_live(app, ui.ctx(), rect, &painter, &t);
+    } else {
+        if !draw_splat(app, ui.ctx(), rect, &painter, &t) {
+            draw_grid(&painter, &app.camera, rect, &t);
+        }
+        draw_meshes(app, ui.ctx(), rect, &painter);
     }
-    draw_meshes(app, ui.ctx(), rect, &painter);
     draw_axes(&painter, &app.camera, rect, &t);
 
     // Entities.
     let scene = app.editor.scene();
     let mut wires: Vec<(s2t_scene::EntityId, Vec<[Vec3; 2]>)> = Vec::new();
-    for e in scene.entities.iter().filter(|e| e.visible) {
+    for e in scene.entities.iter().filter(|e| e.visible && !live) {
         let lines = entity_lines(&e.kind, world_matrix(&app.physics, scene, e));
         let selected = app.selection == Some(e.id);
         let color = if selected { t.accent } else { super::outliner::kind_tint(&e.kind, &t) };
@@ -138,7 +150,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             painter.circle(to_pos(rect, p), 5.0, t.accent, Stroke::new(1.5, t.viewport));
         }
     }
-    draw_tiles(app, ui.ctx(), rect, &painter, &t);
+    if !live {
+        draw_tiles(app, ui.ctx(), rect, &painter, &t);
+    }
     let widget_used = axis_widget(app, ui, rect, &painter, &t);
     let gizmo_used = !navigating(ui) && gizmo(app, ui, rect);
 
@@ -152,7 +166,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         let px = Vec2::new(pos.x - rect.min.x, pos.y - rect.min.y);
         match app.tool {
             Tool::Ruler | Tool::Level | Tool::PlaceRobot => {
-                if let Some(p) = surface_point(app, px, size) {
+                if let Some(p) = surface_point(app, &app.camera, px, size) {
                     actions::add_tool_point(app, p);
                 }
             }
@@ -292,10 +306,10 @@ fn draw_axes(painter: &egui::Painter, cam: &OrbitCamera, rect: egui::Rect, t: &T
 fn draw_splat(app: &mut App, ctx: &egui::Context, rect: egui::Rect, painter: &egui::Painter, t: &Tokens) -> bool {
     let Some(gpu) = app.gpu.clone() else { return false };
     let splat = app.editor.scene().entities.iter().find_map(|e| match &e.kind {
-        EntityKind::Splat(s) if e.visible => Some((s.path.clone(), e.transform)),
+        EntityKind::Splat(s) if e.visible => Some((e.id, s.path.clone(), e.transform)),
         _ => None,
     });
-    let Some((path, transform)) = splat else { return false };
+    let Some((splat_id, path, transform)) = splat else { return false };
     let mut events = Vec::new();
     let loading = app.splats.poll(&gpu, &path, &mut events);
     for event in events {
@@ -323,6 +337,8 @@ fn draw_splat(app: &mut App, ctx: &egui::Context, rect: egui::Rect, painter: &eg
         );
         return false;
     }
+    let volumes = app.editor.scene().eraser_volumes(splat_id);
+    app.splats.apply_erasers(&gpu, &path, &volumes);
     let ppp = ctx.pixels_per_point();
     let size = glam::UVec2::new((rect.width() * ppp).round() as u32, (rect.height() * ppp).round() as u32);
     let Some(texture) = app.splats.draw(&gpu, &path, &app.camera, &transform, size) else { return false };
@@ -339,6 +355,36 @@ fn draw_meshes(app: &mut App, ctx: &egui::Context, rect: egui::Rect, painter: &e
     if let Some(texture) = app.physics.draw(&gpu, app.editor.scene(), &app.camera, size) {
         let uv = egui::Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
         painter.image(texture, rect, uv, Color32::WHITE);
+    }
+}
+
+/// A generate run's episodes side by side (see [`crate::live`]), each labelled with its seed in the colour of
+/// how it ended.
+fn draw_live(app: &mut App, ctx: &egui::Context, rect: egui::Rect, painter: &egui::Painter, t: &Tokens) {
+    let Some(gpu) = app.gpu.clone() else { return };
+    let ppp = ctx.pixels_per_point();
+    let size = glam::UVec2::new((rect.width() * ppp).round() as u32, (rect.height() * ppp).round() as u32);
+    if let Some(texture) = app.live.draw(&gpu, &app.camera, size) {
+        let uv = egui::Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+        painter.image(texture, rect, uv, Color32::WHITE);
+    }
+    let view = Vec2::new(rect.width(), rect.height());
+    for state in app.live.grid.states() {
+        // Just behind the robot's base, where the label doesn't cover the desk.
+        let anchor = app.live.grid.origin(state.slot) + glam::Vec3::new(-0.08, 0.0, 0.0);
+        let Some(p) = app.camera.project(anchor, view) else { continue };
+        let colour = match state.success {
+            Some(true) => t.success,
+            Some(false) => t.danger,
+            None => t.text_dim,
+        };
+        painter.text(
+            to_pos(rect, p),
+            egui::Align2::CENTER_CENTER,
+            format!("seed {}", state.seed),
+            egui::FontId::proportional(12.0),
+            colour,
+        );
     }
 }
 
@@ -401,11 +447,11 @@ fn draw_tiles(app: &mut App, ctx: &egui::Context, rect: egui::Rect, painter: &eg
 
 /// The world point under the cursor for the ruler and level tools: the nearest of the splat surface and the
 /// visible collider surfaces, else the desk plane `z = 0`.
-fn surface_point(app: &App, px: Vec2, size: Vec2) -> Option<Vec3> {
-    let ray = app.camera.ray(px, size);
+pub fn surface_point(app: &App, camera: &OrbitCamera, px: Vec2, size: Vec2) -> Option<Vec3> {
+    let ray = camera.ray(px, size);
     let scene = app.editor.scene();
     // Accept splat Gaussians within about 6 pixels of the cursor.
-    let cone = 6.0 * 2.0 * (app.camera.fov_y * 0.5).tan() / size.y;
+    let cone = 6.0 * 2.0 * (camera.fov_y * 0.5).tan() / size.y;
     let hits = scene.entities.iter().filter(|e| e.visible).filter_map(|e| match &e.kind {
         EntityKind::Collider(c) => {
             ray_hit_shape(&ray, &c.shape, world_matrix(&app.physics, scene, e)).map(|d| point_at(&ray, d))
@@ -429,7 +475,15 @@ fn gizmo(app: &mut App, ui: &mut egui::Ui, rect: egui::Rect) -> bool {
         }
     };
     let Some(entity) = app.selection.and_then(|id| app.editor.scene().get(id)).cloned() else { return false };
-    let scalable = matches!(entity.kind, EntityKind::Collider(_) | EntityKind::Splat(_) | EntityKind::Mesh(_));
+    let scalable = matches!(
+        entity.kind,
+        EntityKind::Collider(_) | EntityKind::Eraser(_) | EntityKind::Splat(_) | EntityKind::Mesh(_)
+    );
+    // Erasers are stored in their splat's frame; the gizmo works on their world pose.
+    let splat_of_eraser = match &entity.kind {
+        EntityKind::Eraser(r) => app.editor.scene().get(r.target).map(|s| s.transform),
+        _ => None,
+    };
     let link_mounted = matches!(&entity.kind, EntityKind::Camera(c) if matches!(c.mount, Mount::Link { .. }));
     if matches!(entity.kind, EntityKind::Ruler(_)) || link_mounted || (kind == GizmoModeKind::Scale && !scalable) {
         return false;
@@ -445,8 +499,14 @@ fn gizmo(app: &mut App, ui: &mut egui::Ui, rect: egui::Rect) -> bool {
         orientation: if kind == GizmoModeKind::Scale { GizmoOrientation::Local } else { GizmoOrientation::Global },
         ..*app.gizmo.config()
     });
-    let tr = &entity.transform;
-    let scale = if matches!(entity.kind, EntityKind::Collider(_)) { Vec3::ONE } else { tr.scale };
+    let world_pose = splat_of_eraser.map(|splat| {
+        let (_, rotation, translation) =
+            Eraser::world_matrix(&splat, &entity.transform).to_scale_rotation_translation();
+        s2t_scene::Transform { translation, rotation, scale: Vec3::ONE }
+    });
+    let tr = world_pose.as_ref().unwrap_or(&entity.transform);
+    let scale =
+        if matches!(entity.kind, EntityKind::Collider(_) | EntityKind::Eraser(_)) { Vec3::ONE } else { tr.scale };
     let target = transform_gizmo_egui::math::Transform::from_scale_rotation_translation(
         scale.as_dvec3(),
         tr.rotation.as_dquat(),
@@ -470,10 +530,14 @@ fn gizmo(app: &mut App, ui: &mut egui::Ui, rect: egui::Rect) -> bool {
     let mut next = entity.clone();
     next.transform.translation = glam::DVec3::from(new.translation).as_vec3();
     next.transform.rotation = glam::DQuat::from(new.rotation).as_quat().normalize();
+    if let Some(splat) = splat_of_eraser {
+        next.transform = Eraser::pose_from_world(&splat, next.transform.translation, next.transform.rotation);
+    }
     if let GizmoResult::Scale { total } = result {
         let total = glam::DVec3::from(total).as_vec3();
         match (&mut next.kind, &start.kind) {
             (EntityKind::Collider(c), EntityKind::Collider(c0)) => c.shape = c0.shape.scaled(total),
+            (EntityKind::Eraser(r), EntityKind::Eraser(r0)) => r.shape = r0.shape.scaled(total),
             _ => {
                 // Splats and meshes keep a uniform scale: follow the axis dragged furthest.
                 let k = [total.x, total.y, total.z]

@@ -32,6 +32,8 @@ pub struct GeomPose {
 pub struct MeshData {
     pub positions: Vec<[f32; 3]>,
     pub triangles: Vec<[u32; 3]>,
+    /// Texture coordinates for each triangle corner (three per triangle, in order), or empty when untextured.
+    pub uvs: Vec<[f32; 2]>,
 }
 
 /// A robot mesh to draw: which mesh, where in the world, and its colour.
@@ -82,6 +84,15 @@ impl Sim {
     /// The joint positions, in MuJoCo's order (the same in the exported MJCF).
     pub fn qpos(&self) -> Vec<f64> {
         self.data.qpos().to_vec()
+    }
+
+    /// Puts the joints at `qpos` (radians, MuJoCo's order; extra values are ignored) and updates where
+    /// every link is, without stepping physics. Shows a pose read from elsewhere, such as the real arm.
+    pub fn set_qpos(&mut self, qpos: &[f64]) {
+        for (q, v) in self.data.qpos_mut().iter_mut().zip(qpos) {
+            *q = *v;
+        }
+        self.data.forward();
     }
 
     /// Actuator names and control ranges, in actuator order.
@@ -166,6 +177,7 @@ impl Sim {
                 MeshData {
                     positions: vert[v0..v0 + vnum[i] as usize].to_vec(),
                     triangles: face[f0..f0 + fnum[i] as usize].iter().map(|f| f.map(|v| v as u32)).collect(),
+                    uvs: Vec::new(),
                 }
             })
             .collect()
@@ -206,6 +218,17 @@ mod tests {
         }
         let pan = sim.data.qpos()[0];
         assert!((pan - 0.5).abs() < 0.05, "shoulder pan at {pan}");
+    }
+
+    #[test]
+    fn a_pose_set_from_outside_moves_the_links() {
+        let mut sim = Sim::new(crate::build_robot(s2t_scene::RobotModel::So101).unwrap());
+        let before = sim.body_pose("gripper").unwrap().w_axis;
+        sim.set_qpos(&[1.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+        assert!((sim.qpos()[0] - 1.0).abs() < 1e-12);
+        let after = sim.body_pose("gripper").unwrap().w_axis;
+        assert!((after - before).truncate().length() > 0.05, "the gripper didn't move: {before} -> {after}");
+        assert!((after.z - before.z).abs() < 1e-4, "panning shouldn't change the gripper's height");
     }
 
     #[test]

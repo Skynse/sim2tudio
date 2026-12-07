@@ -1,6 +1,6 @@
 //! Entities: the things a scene is made of.
 
-use crate::{Camera, Collider, Transform};
+use crate::{Camera, Collider, Eraser, Transform};
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -59,6 +59,7 @@ pub enum EntityKind {
     Robot(Robot),
     Camera(Camera),
     Ruler(Ruler),
+    Eraser(Eraser),
 }
 
 impl EntityKind {
@@ -71,6 +72,7 @@ impl EntityKind {
             EntityKind::Robot(_) => "Robot",
             EntityKind::Camera(_) => "Camera",
             EntityKind::Ruler(_) => "Ruler",
+            EntityKind::Eraser(_) => "Eraser",
         }
     }
 }
@@ -81,6 +83,25 @@ impl EntityKind {
 pub struct Splat {
     /// A `.ply` or `.spz` file.
     pub path: PathBuf,
+    /// How close (metres, along the surface normal) splat pixels must be to a static collider for dataset
+    /// renders to treat them as that surface. It hides scan fog over plain desks; a clean scan of a cluttered
+    /// desk wants it small, so real things standing on the desk still hide simulated objects behind them.
+    #[serde(default = "Splat::default_surface_snap")]
+    pub surface_snap_m: f32,
+}
+
+impl Splat {
+    /// The snap distance scenes get when they don't set one, tuned on a foggy scan of a plain table.
+    pub const DEFAULT_SURFACE_SNAP_M: f32 = 0.08;
+
+    /// A splat from a file, with the default surface snap.
+    pub fn new(path: impl Into<PathBuf>) -> Self {
+        Self { path: path.into(), surface_snap_m: Self::DEFAULT_SURFACE_SNAP_M }
+    }
+
+    fn default_surface_snap() -> f32 {
+        Self::DEFAULT_SURFACE_SNAP_M
+    }
 }
 
 /// How an imported mesh collides.

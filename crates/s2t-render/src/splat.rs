@@ -2,14 +2,15 @@
 //! their surface.
 //!
 //! Splats render offscreen into a texture the size of the viewport, which the UI shows behind its overlays.
-//! Picking runs on the CPU against the Gaussian centres, so it needs no GPU readback.
+//! Picking runs on the CPU against the Gaussian centres, so it needs no GPU readback. Gaussians hidden by
+//! eraser volumes are left out of both, through the viewer's selection mask.
 
 use crate::{OrbitCamera, Ray};
 use glam::{Mat4, UVec2, Vec3, Vec4, Vec4Swizzles};
 use s2t_scene::Transform;
 use std::path::Path;
 use wgpu_3dgs_viewer as gs;
-use wgpu_3dgs_viewer::core::IterGaussian;
+use wgpu_3dgs_viewer::core::{BufferWrapper, IterGaussian};
 
 /// Why a splat couldn't be loaded.
 #[derive(Debug, thiserror::Error)]
@@ -48,6 +49,35 @@ impl SplatCloud {
     }
 }
 
+/// Gaussian centres of a splat inside a world-space box, for measuring: those at least `min_opacity` opaque and
+/// not hidden by erasers, moved into the world by `model`, thinned evenly to at most `limit`. Returns how many
+/// matched and the kept `[x, y, z, opacity]`.
+pub fn sample_points(
+    points: &[Vec4],
+    hidden: &[bool],
+    model: glam::Mat4,
+    min: Vec3,
+    max: Vec3,
+    min_opacity: f32,
+    limit: usize,
+) -> (usize, Vec<[f32; 4]>) {
+    let (lo, hi) = (min.min(max), min.max(max));
+    let matched: Vec<[f32; 4]> = points
+        .iter()
+        .enumerate()
+        .filter(|(i, p)| p.w >= min_opacity && !hidden.get(*i).copied().unwrap_or(false))
+        .map(|(_, p)| (model.transform_point3(p.truncate()), p.w))
+        .filter(|(w, _)| w.cmpge(lo).all() && w.cmple(hi).all())
+        .map(|(w, a)| [w.x, w.y, w.z, a])
+        .collect();
+    let n = matched.len();
+    if n <= limit {
+        return (n, matched);
+    }
+    let kept = (0..limit).map(|k| matched[k * n / limit.max(1)]).collect();
+    (n, kept)
+}
+
 /// The middle of a splat and the radius of its dense core, in its local frame: the per-axis median of the
 /// opaque Gaussians, and the radius holding the nearest 30% of them. Captures circle their subject, so the
 /// core is the desk; a larger share would take in the room around it and frame the camera outside the walls.
@@ -81,12 +111,15 @@ const PICK_DEPTH_BAND: f32 = 0.03;
 
 /// The world point on the splat under a ray: the nearest depth at which several opaque Gaussian centres lie
 /// within `cone` radians of the ray. `model` is the splat's local-to-world matrix and `points` its centres
-/// (with opacity in `w`) in its local frame.
-pub fn pick_splat(points: &[Vec4], model: Mat4, ray: &Ray, cone: f32) -> Option<Vec3> {
+/// (with opacity in `w`) in its local frame. Gaussians flagged in `hidden` (erased) are ignored; an empty
+/// slice hides nothing.
+pub fn pick_splat(points: &[Vec4], hidden: &[bool], model: Mat4, ray: &Ray, cone: f32) -> Option<Vec3> {
     let tan = cone.tan();
     let mut hits: Vec<(f32, Vec3)> = points
         .iter()
-        .filter(|p| p.w >= PICK_MIN_OPACITY)
+        .enumerate()
+        .filter(|(i, p)| p.w >= PICK_MIN_OPACITY && !hidden.get(*i).copied().unwrap_or(false))
+        .map(|(_, p)| p)
         .filter_map(|p| {
             let world = model.transform_point3(p.xyz());
             let v = world - ray.origin;
@@ -161,6 +194,17 @@ impl SplatRenderer {
         (texture, view)
     }
 
+    /// Hides the Gaussians whose bits are set in `words` (32 per word, low bit first, as
+    /// [`s2t_scene::pack_mask`] packs them); all-zero words show everything.
+    pub fn set_hidden(&self, queue: &wgpu::Queue, words: &[u32]) {
+        let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+        let buffer = self.viewer.selection_buffer.buffer();
+        let len = (bytes.len() as u64).min(buffer.size()) as usize;
+        if len > 0 {
+            queue.write_buffer(buffer, 0, &bytes[..len]);
+        }
+    }
+
     /// The texture view holding the last render, for the UI to display.
     pub fn view(&self) -> &wgpu::TextureView {
         &self.view
@@ -209,6 +253,24 @@ impl SplatRenderer {
 mod tests {
     use super::*;
 
+    #[test]
+    fn sampled_points_are_in_the_box_opaque_unerased_and_thinned() {
+        let points: Vec<Vec4> = (0..100).map(|i| Vec4::new(i as f32 * 0.01, 0.0, 0.0, 0.9)).collect();
+        let mut hidden = vec![false; 100];
+        hidden[5] = true;
+        let mut faint = points.clone();
+        faint[6].w = 0.1;
+        // Doubled by the model, the points run 0..2 m along X; the box takes 0..0.2 m, i.e. points 0..=10.
+        let model = glam::Mat4::from_scale(Vec3::splat(2.0));
+        let (n, kept) =
+            sample_points(&faint, &hidden, model, Vec3::new(0.0, -1.0, -1.0), Vec3::new(0.2, 1.0, 1.0), 0.5, 100);
+        assert_eq!(n, 9);
+        assert!(kept.iter().all(|p| p[0] <= 0.2 + 1e-6));
+        let (n, kept) = sample_points(&points, &[], model, Vec3::splat(-5.0), Vec3::splat(5.0), 0.5, 10);
+        assert_eq!((n, kept.len()), (100, 10));
+        assert!((kept[1][0] - 0.2).abs() < 1e-5);
+    }
+
     fn desk_with_floater() -> Vec<Vec4> {
         // A dense patch of "desk" at z = 0 and a single opaque floater halfway up the ray.
         let mut pts: Vec<Vec4> =
@@ -221,7 +283,7 @@ mod tests {
     #[test]
     fn picking_lands_on_the_surface_not_the_floater() {
         let ray = Ray { origin: Vec3::new(0.0, 0.0, 1.0), dir: -Vec3::Z };
-        let p = pick_splat(&desk_with_floater(), Mat4::IDENTITY, &ray, 0.03).unwrap();
+        let p = pick_splat(&desk_with_floater(), &[], Mat4::IDENTITY, &ray, 0.03).unwrap();
         assert!(p.z.abs() < 1e-4, "{p}");
         assert!(p.truncate().length() < 0.05, "{p}");
     }
@@ -231,8 +293,18 @@ mod tests {
         let model =
             Mat4::from_scale_rotation_translation(Vec3::splat(2.0), glam::Quat::IDENTITY, Vec3::new(0.0, 0.0, -1.0));
         let ray = Ray { origin: Vec3::new(0.0, 0.0, 1.0), dir: -Vec3::Z };
-        let p = pick_splat(&desk_with_floater(), model, &ray, 0.03).unwrap();
+        let p = pick_splat(&desk_with_floater(), &[], model, &ray, 0.03).unwrap();
         assert!((p.z + 1.0).abs() < 1e-4, "{p}");
+    }
+
+    #[test]
+    fn picking_skips_erased_gaussians() {
+        // Erase the desk patch near the ray's foot: the pick must not land there.
+        let pts = desk_with_floater();
+        let hidden: Vec<bool> = pts.iter().map(|p| p.z == 0.0 && p.x.abs() < 0.05 && p.y.abs() < 0.05).collect();
+        let ray = Ray { origin: Vec3::new(0.0, 0.0, 1.0), dir: -Vec3::Z };
+        let hit = pick_splat(&pts, &hidden, Mat4::IDENTITY, &ray, 0.03);
+        assert!(hit.is_none_or(|p| p.z.abs() > 1e-3 || p.truncate().length() >= 0.05), "{hit:?}");
     }
 
     #[test]
@@ -247,6 +319,6 @@ mod tests {
     #[test]
     fn picking_misses_cleanly() {
         let ray = Ray { origin: Vec3::new(5.0, 5.0, 1.0), dir: -Vec3::Z };
-        assert_eq!(pick_splat(&desk_with_floater(), Mat4::IDENTITY, &ray, 0.01), None);
+        assert_eq!(pick_splat(&desk_with_floater(), &[], Mat4::IDENTITY, &ray, 0.01), None);
     }
 }

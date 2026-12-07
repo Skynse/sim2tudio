@@ -1,0 +1,41 @@
+# Picking up a random object seen by camera: boxes and lying cylinders of random size and colour, anywhere on
+# the reachable desk. Every object has a visible long side (min_aspect), so the grasp never depends on
+# something the cameras can't show. The first gate for vda: does a policy learn the skill wherever the object is?
+# This copy puts the objects where pick_shapes_vision never does (further out and to the left), to test whether
+# a policy trained there picks things up anywhere.
+name = "pick_shapes_vision_far"
+instruction = "pick up the object"
+expert = "pick"
+observation = "images"
+fps = 30
+max_seconds = 8
+
+[object]
+name = "cube"
+x = [0.26, 0.32]
+y = [0.10, 0.22]
+yaw_deg = [-90, 90]
+
+[shapes]
+kinds = ["box", "lying_cylinder"]
+length = [0.04, 0.09]
+width = [0.018, 0.035]
+height = [0.018, 0.035]
+mass_kg = [0.01, 0.10]
+friction = [0.6, 1.2]
+max_grip = 0.06
+min_aspect = 1.5
+
+[recovery]
+noise_rad = 0.02   # the arm drifts off the expert's path while recording; the labels lead back
+
+[success]
+kind = "lifted"
+height = 0.05
+
+[cameras]
+jitter_m = 0.03   # the front camera gets moved between sessions; policies must not depend on its exact pose
+jitter_deg = 4.0
+
+[robot]
+rgb = [0.92, 0.92, 0.9]

@@ -6,11 +6,19 @@
 //! `sim2tudio export`. Quick renders run to completion ([`render`]); long runs such as generating
 //! demonstrations are [`Job`]s that stream progress.
 
+pub mod history;
 mod job;
+pub mod record;
+pub mod rig;
+pub mod teleop;
 
-pub use job::{GenerateSpec, Job, Outcome, Progress, dataset_dir, generate_command};
+pub use history::{DatasetResult, EvalEpisode, EvalResult, Results, TrainingResult};
+pub use job::{
+    EvalSpec, GenerateSpec, Job, Live, Outcome, Progress, TrainSpec, dataset_dir, eval_command, find_policy,
+    generate_command, train_command,
+};
 
-use s2t_scene::{EntityKind, Scene};
+use s2t_scene::{EntityKind, EraseMode, Scene, Shape};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -43,6 +51,22 @@ pub struct SplatRef {
     /// Quaternion as (x, y, z, w).
     pub rotation: [f32; 4],
     pub scale: f32,
+    /// Eraser volumes on the splat; the worker leaves the Gaussians they hide out of its renders.
+    #[serde(default)]
+    pub erasers: Vec<EraserRef>,
+    /// The splat's surface snap distance in metres (`Splat::surface_snap_m`).
+    pub surface_snap: f32,
+}
+
+/// An eraser volume as the worker reads it: its pose in the splat's local frame, its shape (in splat units)
+/// and whether it erases or keeps what's inside.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct EraserRef {
+    pub translation: [f32; 3],
+    /// Quaternion as (x, y, z, w).
+    pub rotation: [f32; 4],
+    pub shape: Shape,
+    pub mode: EraseMode,
 }
 
 /// One camera to render, by its MuJoCo (and LeRobot) name.
@@ -76,6 +100,20 @@ pub fn write_bundle(scene: &Scene, qpos: Option<Vec<f64>>, dir: &Path) -> Result
             translation: e.transform.translation.to_array(),
             rotation: e.transform.rotation.normalize().to_array(),
             scale: e.transform.scale.x,
+            surface_snap: s.surface_snap_m,
+            erasers: scene
+                .entities
+                .iter()
+                .filter_map(|r| match &r.kind {
+                    EntityKind::Eraser(x) if x.target == e.id => Some(EraserRef {
+                        translation: r.transform.translation.to_array(),
+                        rotation: r.transform.rotation.normalize().to_array(),
+                        shape: x.shape,
+                        mode: x.mode,
+                    }),
+                    _ => None,
+                })
+                .collect(),
         }),
         _ => None,
     });
@@ -144,6 +182,44 @@ mod tests {
         let names: Vec<_> = bundle.cameras.iter().map(|c| c.name.as_str()).collect();
         assert_eq!(names, ["wrist", "front"]);
         assert_eq!(bundle.splat, None);
+    }
+
+    #[test]
+    fn a_bundle_carries_the_splats_erasers() {
+        use s2t_scene::{Entity, Eraser, Splat, Transform};
+        let mut scene = Scene::default();
+        let splat = scene.add(Entity::new("Desk", Transform::IDENTITY, EntityKind::Splat(Splat::new("d.ply"))));
+        let eraser = Eraser { target: splat, shape: Shape::Sphere { radius: 0.1 }, mode: EraseMode::Keep };
+        scene.add(Entity::new(
+            "Keep",
+            Transform::from_translation(s2t_scene::glam::Vec3::X),
+            EntityKind::Eraser(eraser),
+        ));
+        let dir = tempfile::tempdir().unwrap();
+        let json = std::fs::read_to_string(write_bundle(&scene, None, dir.path()).unwrap()).unwrap();
+        let bundle: Bundle = serde_json::from_str(&json).unwrap();
+        let erasers = bundle.splat.unwrap().erasers;
+        assert_eq!(erasers.len(), 1);
+        assert_eq!(erasers[0].translation, [1.0, 0.0, 0.0]);
+        // The layout python/src/s2t_worker/erasers.py reads.
+        let raw: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let e = &raw["splat"]["erasers"][0];
+        assert_eq!(e["shape"], serde_json::json!({"type": "sphere", "radius": 0.1}));
+        assert_eq!(e["mode"], "keep");
+        assert_eq!(e["rotation"], serde_json::json!([0.0, 0.0, 0.0, 1.0]));
+    }
+
+    #[test]
+    fn a_bundle_carries_the_splats_surface_snap() {
+        use s2t_scene::{Entity, Splat, Transform};
+        let mut scene = Scene::default();
+        let mut desk = Splat::new("d.ply");
+        desk.surface_snap_m = 0.015;
+        scene.add(Entity::new("Desk", Transform::IDENTITY, EntityKind::Splat(desk)));
+        let dir = tempfile::tempdir().unwrap();
+        let json = std::fs::read_to_string(write_bundle(&scene, None, dir.path()).unwrap()).unwrap();
+        let raw: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert!((raw["splat"]["surface_snap"].as_f64().unwrap() - 0.015).abs() < 1e-6);
     }
 
     #[test]

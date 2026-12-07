@@ -1,0 +1,21 @@
+# Put one library item into one container, among clutter: "put the toy cow in the teal bowl". Objects are
+# real scanned household things from the object library (assets/objects/catalog.toml), different every
+# episode, seen by camera.
+name = "library_place_in"
+fps = 30
+max_seconds = 20
+
+[scene]
+kind = "place_in"
+items = { tags = ["item"], count = [1, 3], min_grasp_rate = 0.75 }
+containers = { tags = ["container"], exclude = ["pot"], count = [1, 2] }
+x = [0.12, 0.33]   # footprints stay inside this area: the desk ends at x = 0.375
+y = [-0.12, 0.24]
+min_gap = 0.045   # room for the open jaws around the object being picked
+
+[cameras]
+jitter_m = 0.01
+jitter_deg = 2.0
+
+[robot]
+rgb = [0.92, 0.92, 0.9]

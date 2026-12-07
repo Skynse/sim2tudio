@@ -8,3 +8,9 @@ MUJOCO_LOG.TXT
 .pytest_cache/
 /datasets
 *.egg-info/
+/runs
+/evals
+/captures
+
+# The object library's downloaded scans (fetched by `s2t-worker objects fetch`).
+/assets/objects/gso

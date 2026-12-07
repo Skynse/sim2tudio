@@ -55,3 +55,36 @@ def test_camera_view_matches_mujocos_projection(sim):
     k = intrinsics(sim.fovy("top"), 64, 48)
     uv, depth = project(sim.view("top"), k, [0, 0, 0.1])
     assert np.allclose(uv, [32, 24]) and np.isclose(depth, 0.9)
+
+
+def test_a_new_model_renders_as_itself_not_as_the_one_before(sim):
+    import mujoco
+
+    # Scene tasks compile a new model every episode and set it on the same Sim, after rendering the last one.
+    before = sim.render("top", 64, 48)
+    sim.model = mujoco.MjModel.from_xml_string(SCENE.replace('rgba="1 0 0 1"', 'rgba="0 1 0 1"'))
+    sim.data = mujoco.MjData(sim.model)
+    mujoco.mj_forward(sim.model, sim.data)
+    after = sim.render("top", 64, 48)
+    centre = (24, 32)
+    r, g, _ = before.rgb[centre]
+    assert r > g + 0.3
+    r, g, _ = after.rgb[centre]
+    assert g > r + 0.3, after.rgb[centre]
+
+
+def test_the_near_plane_stays_millimetres_from_the_lens_in_a_big_scene(scene):
+    """MuJoCo sets its clipping planes as a share of the scene's extent: with a room-sized collider the near plane
+    was 20 cm out, so the wrist camera never saw the jaws or an object between them."""
+    import mujoco
+
+    from s2t_worker.sim import Sim
+
+    spec = mujoco.MjSpec.from_file(str(scene))
+    spec.worldbody.add_geom(name="room", type=mujoco.mjtGeom.mjGEOM_BOX, size=[10, 10, 0.01], pos=[0, 0, -3], group=4)
+    xml = spec.to_xml()
+    sim = Sim(scene, xml=xml)
+    m = sim.model
+    assert m.stat.extent > 5
+    assert m.vis.map.znear * m.stat.extent <= 0.005
+    assert m.vis.map.zfar * m.stat.extent >= 20

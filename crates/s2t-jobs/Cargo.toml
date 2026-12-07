@@ -9,6 +9,7 @@ rust-version.workspace = true
 [dependencies]
 s2t-scene.workspace = true
 s2t-sim.workspace = true
+glam.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

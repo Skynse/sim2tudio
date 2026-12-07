@@ -1,4 +1,4 @@
-//! Line wireframes for things a splat can't show: collision objects, camera frustums and rulers. Shapes are
+//! Line wireframes for things a splat can't show: collision objects, splat erasers, camera frustums and rulers. Shapes are
 //! traced in their own frame and then moved into the world by the entity's matrix.
 
 use glam::{Mat4, Vec3};
@@ -102,6 +102,14 @@ pub fn entity_lines(kind: &EntityKind, world: Mat4) -> Vec<Segment> {
         EntityKind::Collider(c) => shape_lines(&c.shape),
         EntityKind::Camera(c) => frustum_lines(c, 0.06),
         EntityKind::Ruler(r) => vec![[r.a, r.b]],
+        EntityKind::Eraser(e) => {
+            let mut lines = shape_lines(&e.shape);
+            if let Shape::Plane { .. } = e.shape {
+                // A tick on the side the plane erases (local -Z).
+                lines.push([Vec3::ZERO, -Vec3::Z * 0.05]);
+            }
+            lines
+        }
         EntityKind::Splat(_) | EntityKind::Mesh(_) | EntityKind::Robot(_) => {
             vec![[Vec3::ZERO, Vec3::X * 0.05], [Vec3::ZERO, Vec3::Y * 0.05], [Vec3::ZERO, Vec3::Z * 0.05]]
         }

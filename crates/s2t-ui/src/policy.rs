@@ -21,7 +21,7 @@ pub struct Policy {
 }
 
 /// Where bundles and images go: a per-user cache folder, not the scene's folder.
-fn work_dir() -> PathBuf {
+pub fn work_dir() -> PathBuf {
     std::env::var_os("XDG_CACHE_HOME")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
@@ -79,6 +79,12 @@ impl Policy {
 
 /// Reads one of the worker's PNGs into a texture named after its camera.
 fn load(ctx: &egui::Context, path: &Path) -> Result<(String, egui::TextureHandle), String> {
+    let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    Ok((name.clone(), load_png(ctx, path, &format!("policy-{name}"))?))
+}
+
+/// Reads a PNG the worker wrote into a texture called `texture`.
+pub fn load_png(ctx: &egui::Context, path: &Path, texture: &str) -> Result<egui::TextureHandle, String> {
     let err = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
     let file = std::fs::File::open(path).map_err(|e| err(&e))?;
     let mut decoder = png::Decoder::new(std::io::BufReader::new(file));
@@ -93,7 +99,5 @@ fn load(ctx: &egui::Context, path: &Path) -> Result<(String, egui::TextureHandle
         png::ColorType::Rgba => egui::ColorImage::from_rgba_unmultiplied(size, bytes),
         other => return Err(err(&format!("unsupported PNG colour type {other:?}"))),
     };
-    let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    let texture = ctx.load_texture(format!("policy-{name}"), image, egui::TextureOptions::LINEAR);
-    Ok((name, texture))
+    Ok(ctx.load_texture(texture, image, egui::TextureOptions::LINEAR))
 }

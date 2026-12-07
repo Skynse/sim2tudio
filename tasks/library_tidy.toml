@@ -1,0 +1,20 @@
+# Tidy the desk: put every loose item into the one container, side by side. Objects are real scanned
+# household things from the object library (assets/objects/catalog.toml), different every episode.
+name = "library_tidy"
+fps = 30
+max_seconds = 40
+
+[scene]
+kind = "tidy"
+items = { tags = ["item"], count = [2, 3], min_grasp_rate = 0.75 }
+containers = { tags = ["bowl", "tray", "saucer"], count = [1, 1] }
+x = [0.12, 0.33]   # footprints stay inside this area: the desk ends at x = 0.375
+y = [-0.12, 0.24]
+min_gap = 0.045    # room for the open jaws around the object being picked
+
+[cameras]
+jitter_m = 0.01
+jitter_deg = 2.0
+
+[robot]
+rgb = [0.92, 0.92, 0.9]

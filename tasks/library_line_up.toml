@@ -1,0 +1,19 @@
+# Rearrange: line the loose items up across the front of the desk, left to right. Objects are real scanned
+# household things from the object library (assets/objects/catalog.toml), different every episode.
+name = "library_line_up"
+fps = 30
+max_seconds = 40
+
+[scene]
+kind = "line_up"
+items = { tags = ["item"], count = [2, 3], min_grasp_rate = 0.75 }
+x = [0.12, 0.33]   # footprints stay inside this area: the desk ends at x = 0.375
+y = [-0.12, 0.24]
+min_gap = 0.045    # room for the open jaws around the object being picked
+
+[cameras]
+jitter_m = 0.01
+jitter_deg = 2.0
+
+[robot]
+rgb = [0.92, 0.92, 0.9]
